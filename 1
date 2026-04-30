@@ -1,0 +1,113 @@
+import os
+from crewai import Agent, Task, Crew, Process
+from langchain_openai import ChatOpenAI
+from crewai_tools import tool
+
+# ==========================================
+# 1. 配置 LLM (这里以 OpenAI 为例，也可替换为 DeepSeek/Claude)
+# ==========================================
+# 请确保你设置了环境变量 OPENAI_API_KEY
+# os.environ["OPENAI_API_KEY"] = "sk-..."
+
+llm = ChatOpenAI(model="gpt-4o", temperature=0.7)
+
+# ==========================================
+# 2. 定义工具 (Tools)
+# ==========================================
+# 这里模拟一个“代码执行器”，在真实场景中可以使用 subprocess 或 Docker
+@tool("Code Execution Tool")
+def run_code_tests(code: str) -> str:
+    """运行 Python 代码并返回测试结果。如果代码有语法错误或逻辑错误，返回错误信息。"""
+    # 简单的模拟逻辑：如果代码里没有 "assert"，就假装测试失败
+    if "assert" not in code:
+        return "Error: Unit tests failed. No assertions found or logic error."
+    
+    # 如果包含 assert，假装运行成功
+    if "def " in code and "assert" in code:
+        return "Success: All unit tests passed."
+    
+    return "Error: Syntax Error found."
+
+# ==========================================
+# 3. 定义 Agent (角色)
+# ==========================================
+
+# 角色 A: 架构师
+software_architect = Agent(
+    role="Senior Software Architect",
+    goal="Analyze user requirements and design the technical architecture, including class structures and interfaces.",
+    backstory="You are an expert architect with 20 years of experience. You focus on scalability and clean design.",
+    verbose=True,
+    allow_delegation=False,
+    llm=llm
+)
+
+# 角色 B: 开发者
+senior_developer = Agent(
+    role="Senior Python Developer",
+    goal="Write high-quality, PEP8 compliant Python code based on the architecture design.",
+    backstory="You are a coding wizard. You write clean, efficient, and bug-free code.",
+    verbose=True,
+    allow_delegation=False,
+    llm=llm
+)
+
+# 角色 C: QA 工程师 (包含自我修复逻辑)
+qa_engineer = Agent(
+    role="Lead QA Engineer",
+    goal="Write unit tests for the code. If tests fail, analyze the error and provide feedback to fix it.",
+    backstory="You are meticulous. You ensure 100% code coverage. You have access to a code execution tool.",
+    verbose=True,
+    allow_delegation=False,
+    tools=[run_code_tests], # 赋予 QA 运行代码的能力
+    llm=llm
+)
+
+# ==========================================
+# 4. 定义任务 (Tasks)
+# ==========================================
+
+# 任务 1: 设计
+task_design = Task(
+    description="Design a Python class for a 'BankAccount' that supports deposit, withdraw, and check_balance. Handle edge cases like insufficient funds.",
+    expected_output="Technical design document describing the class structure, methods, and error handling logic.",
+    agent=software_architect
+)
+
+# 任务 2: 编码 (依赖任务 1)
+task_coding = Task(
+    description="Implement the 'BankAccount' class in Python based on the design provided by the Architect. Include docstrings.",
+    expected_output="Complete Python code for the BankAccount class.",
+    agent=senior_developer,
+    context=[task_design] # 依赖上一个任务的输出
+)
+
+# 任务 3: 测试与修复 (依赖任务 2)
+task_testing = Task(
+    description="""
+    1. Write a comprehensive unit test script (using `assert`) for the code provided by the Developer.
+    2. Use the 'Code Execution Tool' to run the code and tests.
+    3. If the tool returns an error, analyze the error, modify the code (or the test), and try again until it passes.
+    4. Output the final working code and the test results.
+    """,
+    expected_output="Final verified code and test results showing 'Success'.",
+    agent=qa_engineer,
+    context=[task_coding]
+)
+
+# ==========================================
+# 5. 组建 Crew 并运行
+# ==========================================
+
+crew = Crew(
+    agents=[software_architect, senior_developer, qa_engineer],
+    tasks=[task_design, task_coding, task_testing],
+    verbose=2, # 显示详细日志
+    process=Process.sequential # 顺序执行：设计 -> 编码 -> 测试
+)
+
+# 开始执行
+result = crew.kickoff()
+
+print("\n\n================ FINAL RESULT ================")
+print(result)
